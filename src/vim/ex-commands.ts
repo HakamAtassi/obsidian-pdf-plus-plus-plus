@@ -110,7 +110,7 @@ export const exCommands = (vim: VimBindings): ExCommand[] => {
             description: `
             :hint [<target1> <target2> ...] - Enter hint mode and show hint marks for the specified targets in the current page. Inspired by [Tridactyl](https://github.com/tridactyl/tridactyl)'s hint mode.
             
-            If no target is specified, the default targets (configured in PDF++ settings) will be used.
+            If no target is specified, the default targets (configured in PDF+++ settings) will be used.
             The accepted targets are: 
             
             - \`all\`: all of the followings

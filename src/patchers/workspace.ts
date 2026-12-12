@@ -1,4 +1,4 @@
-import { OpenViewState, PaneType, Workspace, parseLinktext, Platform } from 'obsidian';
+import { OpenViewState, PaneType, TFile, Workspace, WorkspaceLeaf, parseLinktext, Platform } from 'obsidian';
 import { around } from 'monkey-around';
 
 import PDFPlus from 'main';
@@ -8,6 +8,20 @@ import { focusObsidian } from 'utils';
 export const patchWorkspace = (plugin: PDFPlus) => {
     const app = plugin.app;
     const lib = plugin.lib;
+
+    // PDF+++: decide which tab a PDF opens in *before* it is opened, so that no tab has to be moved or
+    // closed afterwards. `WorkspaceLeaf.openFile` is the one place every way of opening a file goes through
+    // (file explorer, quick switcher, links, ...), and Obsidian has no public API to hook into it.
+    plugin.register(around(WorkspaceLeaf.prototype, {
+        openFile(old) {
+            return function (this: WorkspaceLeaf, file: TFile, openState?: OpenViewState) {
+                const target = plugin.settings.keepOpenPDFTabs && file.extension === 'pdf'
+                    ? lib.workspace.getLeafToOpenPDFInsteadOf(this, file)
+                    : this;
+                return old.call(target, file, openState);
+            };
+        }
+    }));
 
     plugin.register(around(Workspace.prototype, {
         openLinkText(old) {

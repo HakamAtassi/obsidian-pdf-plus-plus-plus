@@ -75,8 +75,14 @@ export class ColorPalette extends PDFPlusComponent {
             this.setActiveItem([null, ...Object.keys(this.plugin.settings.colors)][this.plugin.settings.defaultColorPaletteItemIndex]);
         }
 
-        this.actionMenuEl = this.addCopyActionDropdown(this.paletteEl);
-        this.displayTextFormatMenuEl = this.addDisplayTextFormatDropdown(this.paletteEl);
+        // There is nothing to choose from when only one format is defined, so don't clutter the toolbar.
+        // (The formats can be added back in the plugin settings.)
+        if (this.plugin.settings.copyCommands.length > 1) {
+            this.actionMenuEl = this.addCopyActionDropdown(this.paletteEl);
+        }
+        if (this.plugin.settings.displayTextFormats.length > 1) {
+            this.displayTextFormatMenuEl = this.addDisplayTextFormatDropdown(this.paletteEl);
+        }
 
         this.addCropButton(this.paletteEl);
 

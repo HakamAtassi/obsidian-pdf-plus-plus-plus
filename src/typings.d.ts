@@ -1202,6 +1202,7 @@ declare module 'obsidian' {
     }
 
     interface WorkspaceTabs {
+        containerEl: HTMLElement;
         children: WorkspaceItem[];
         selectTab(tab: WorkspaceItem): void;
     }

@@ -129,11 +129,25 @@ export function getTextLayerNode(pageEl: HTMLElement, node: Node) {
     return null;
 }
 
-// Taken from app.js.
-// Takes care of the cases where the textLayerNode has multiple text nodes (I haven't experienced it though).
-// => Maybe it takes search matches into account
+/**
+ * Convert a DOM boundary point (`node`, `offsetInNode`) inside `textLayerNode` into a character offset
+ * within the text of `textLayerNode`.
+ *
+ * Obsidian's own implementation (app.js) assumes `node` is always a text node. That is not the case
+ * for a triple-click, where the browser reports the text layer node *element* itself as the container
+ * and a child index as the offset. In that case it returns (child index + the whole text length),
+ * which results in a link to a zero- or one-character range past the end of the line, i.e. a highlight
+ * that is never visible.
+ */
 export function getOffsetInTextLayerNode(textLayerNode: HTMLElement, node: Node, offsetInNode: number) {
     if (!textLayerNode.contains(node)) return null;
+
+    if (node.nodeType !== Node.TEXT_NODE) {
+        const range = textLayerNode.doc.createRange();
+        range.setStart(textLayerNode, 0);
+        range.setEnd(node, offsetInNode);
+        return range.toString().length;
+    }
 
     const iterator = textLayerNode.doc.createNodeIterator(textLayerNode, NodeFilter.SHOW_TEXT);
     let textNode;

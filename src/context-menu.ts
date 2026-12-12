@@ -849,6 +849,24 @@ export class PDFPlusProductMenuComponent extends PDFPlusComponent {
     }
 
     addItems(order: ('color' | 'display' | 'copy-format')[]) {
+        // Skip the levels where there is only one option to choose from
+        order = order.filter((type) => {
+            if (type === 'copy-format') return this.settings.copyCommands.length > 1;
+            if (type === 'display') return this.settings.displayTextFormats.length > 1;
+            return true;
+        });
+
+        // Nothing to choose: a single item that does the job right away
+        if (!order.length) {
+            this.rootMenu.addItem((item) => {
+                item.setTitle(this.sectionTitle ?? 'Copy link')
+                    .onClick((evt) => this.finish({}, evt));
+                if (this.section) item.setSection(this.section);
+                if (this.sectionIcon) item.setIcon(this.sectionIcon);
+            });
+            return this;
+        }
+
         this.addSectionTitle();
 
         // Nested menus don't work on the mobile app, so we limit the depth to 1.

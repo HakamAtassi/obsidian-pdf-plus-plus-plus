@@ -1,4 +1,4 @@
-import { Component, MarkdownRenderer, Notice, TFile, debounce, setIcon, setTooltip, Keymap, Menu, Platform, requireApiVersion, apiVersion } from 'obsidian';
+import { Component, MarkdownRenderer, Notice, TFile, debounce, setIcon, setTooltip, Keymap, Menu, Platform, requireApiVersion } from 'obsidian';
 import { around } from 'monkey-around';
 import { PDFDocumentProxy } from 'pdfjs-dist';
 
@@ -688,6 +688,12 @@ const patchPDFViewerChild = (plugin: PDFPlus, child: PDFViewerChild) => {
                         };
                     })(subpath);
 
+                    // If the target text is already on screen, just highlight it without jumping to the top of the page
+                    if (highlight?.type === 'text' && lib.highlight.viewer.isTextRangeInView(this, highlight.page, highlight.range)) {
+                        this.subpathHighlight = highlight;
+                        return;
+                    }
+
                     const pdfLoadingTask = pdfViewer.pdfLoadingTask;
                     if (pdfLoadingTask) {
                         pdfLoadingTask.promise.then(() => pdfViewer.applySubpath(dest));
@@ -707,28 +713,23 @@ const patchPDFViewerChild = (plugin: PDFPlus, child: PDFViewerChild) => {
                 return embedLink.slice(1);
             };
         },
-        // The following patch fixes the bug reported in https://forum.obsidian.md/t/in-1-8-0-pdf-copy-link-to-selection-fails-to-copy-proper-links-in-some-cases/93545
-        // (WhiteNoise said "will be fixed in 1.8.2" but it was actually fixed in Obsidian 1.8.1: see https://obsidian.md/changelog/2025-01-07-desktop-v1.8.1/)
-        // Therefore the method will be patched only if the Obsidian version is exactly 1.8.0.
-        // See also https://github.com/RyotaUshio/obsidian-pdf-plus/issues/327
-        ...(
-            apiVersion === '1.8.0'
-                ? {
-                    getTextSelectionRangeStr() {
-                        return function (this: PDFViewerChild, pageEl: HTMLElement) {
-                            const selection = pageEl.win.getSelection();
-                            const range = (selection && selection.rangeCount > 0) ? selection.getRangeAt(0) : null;
-                            const textSelectionRange = range && lib.copyLink.getTextSelectionRange(pageEl, range);
-                            if (textSelectionRange) {
-                                const { beginIndex, beginOffset, endIndex, endOffset } = textSelectionRange;
-                                return `${beginIndex},${beginOffset},${endIndex},${endOffset}`;
-                            }
-                            return null;
-                        };
-                    }
+        // Obsidian's original implementation miscalculates the offsets when the selection range's containers
+        // are elements rather than text nodes, which is what a triple-click produces (see `getOffsetInTextLayerNode`).
+        // The resulting link pointed to an invisible range, so the highlight never showed up.
+        // (This patch was originally applied only to Obsidian 1.8.0 for a different bug:
+        // https://github.com/RyotaUshio/obsidian-pdf-plus/issues/327)
+        getTextSelectionRangeStr() {
+            return function (this: PDFViewerChild, pageEl: HTMLElement) {
+                const selection = pageEl.win.getSelection();
+                const range = (selection && selection.rangeCount > 0) ? selection.getRangeAt(0) : null;
+                const textSelectionRange = range && lib.copyLink.getTextSelectionRange(pageEl, range);
+                if (textSelectionRange) {
+                    const { beginIndex, beginOffset, endIndex, endOffset } = textSelectionRange;
+                    return `${beginIndex},${beginOffset},${endIndex},${endOffset}`;
                 }
-                : {}
-        ),
+                return null;
+            };
+        },
         getPageLinkAlias(old) {
             return function (this: PDFViewerChild, page: number): string {
                 if (this.file) {
@@ -772,8 +773,25 @@ const patchPDFViewerChild = (plugin: PDFPlus, child: PDFViewerChild) => {
                     }
                 }
 
+                // If the target text is already on screen, do not touch the scroll position.
+                // Obsidian's original `highlightText` scrolls unconditionally, so we put the scroll position back afterwards.
+                const alreadyInView = lib.highlight.viewer.isTextRangeInView(this, page, range);
+                const viewerContainerEl = this.pdfViewer.dom?.viewerContainerEl;
+                const scrollTop = viewerContainerEl?.scrollTop;
+                const scrollLeft = viewerContainerEl?.scrollLeft;
+
                 if (!(plugin.settings.noTextHighlightsInEmbed && this.pdfViewer.isEmbed && !this.pdfViewer.dom?.containerEl.parentElement?.matches('.hover-popover'))) {
                     old.call(this, page, range);
+                }
+
+                if (alreadyInView && viewerContainerEl && scrollTop !== undefined && scrollLeft !== undefined) {
+                    viewerContainerEl.scrollTop = scrollTop;
+                    viewerContainerEl.scrollLeft = scrollLeft;
+                    textDivFirst = null;
+                }
+
+                if (textLayerInfo && !this.pdfViewer.isEmbed) {
+                    lib.highlight.viewer.flashTextRange(this, pageView, textLayerInfo, range);
                 }
 
                 if (textDivFirst) {

@@ -89,6 +89,28 @@ export default class PDFPlus extends Plugin {
 	isDebugMode: boolean = false;
 
 	async onload() {
+		// PDF+++ is a fork of PDF++ (id: pdf-plus). Both patch the same parts of Obsidian's PDF viewer, so they cannot run together.
+		// Instead of giving up, wait until the original PDF++ gets disabled and then finish loading.
+		// @ts-ignore
+		const isOriginalEnabled = () => this.manifest.id !== 'pdf-plus' && !!this.app.plugins.enabledPlugins?.has('pdf-plus');
+		if (isOriginalEnabled()) {
+			const notice = new Notice(`${this.manifest.name} cannot run together with the original PDF++ plugin. It will start as soon as you disable PDF++.`, 0);
+			const timer = window.setInterval(() => {
+				if (isOriginalEnabled()) return;
+				window.clearInterval(timer);
+				notice.hide();
+				this.loadPlugin().then(() => {
+					new Notice(`${this.manifest.name} is now running. Reopen your PDF tabs to see highlights.`);
+				});
+			}, 1000);
+			this.registerInterval(timer);
+			return;
+		}
+
+		await this.loadPlugin();
+	}
+
+	async loadPlugin() {
 		this.checkVersion();
 
 		this.addIcons();
@@ -314,7 +336,7 @@ export default class PDFPlus extends Plugin {
 					const linkEl = createEl('a', {
 						href: 'obsidian://pdf-plus?setting=' + settingId
 					});
-					el.append('PDF++: ');
+					el.append('PDF+++: ');
 					setMessage(el, linkEl);
 				}));
 			notice.containerEl.addClass('pdf-plus-deprecated-setting-notice');
@@ -402,7 +424,7 @@ export default class PDFPlus extends Plugin {
 
 			const notice = new Notice(
 				createFragment((el) => el.append(
-					`PDF++: Please consider moving the "${this.settings.proxyMDProperty}" Dataview inline fields to the properties (YAML frontmatter).`,
+					`PDF+++: Please consider moving the "${this.settings.proxyMDProperty}" Dataview inline fields to the properties (YAML frontmatter).`,
 					createEl('br'),
 					'Click ',
 					createEl('a', {
@@ -719,6 +741,30 @@ export default class PDFPlus extends Plugin {
 			}));
 		}
 
+		// Show the annotation note next to the PDF whenever an annotated PDF becomes active
+		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
+			if (this.settings.autoOpenAnnotationNoteBeside) {
+				this.lib.annotationNote.onPDFActivated(leaf);
+			}
+		}));
+		// A PDF opened in the tab that is already active does not change the active leaf
+		this.registerEvent(this.app.workspace.on('file-open', (file) => {
+			if (this.settings.autoOpenAnnotationNoteBeside && file?.extension === 'pdf') {
+				this.lib.annotationNote.onPDFActivated(this.app.workspace.getMostRecentLeaf());
+			}
+		}));
+
+		// Right-click a PDF file (file explorer, tab header, ...) to open its annotation note
+		this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+			if (file instanceof TFile && file.extension === 'pdf') {
+				menu.addItem((item) => {
+					item.setTitle(this.lib.annotationNote.find(file) ? 'Open annotation note' : 'Create annotation note')
+						.setIcon('lucide-notebook-pen')
+						.onClick(() => this.lib.annotationNote.open(file));
+				});
+			}
+		}));
+
 		// Keep the last-pasted file up-to-date
 		this.registerEvent(this.app.vault.on('delete', (file) => {
 			if (file instanceof TFile && file === this.lastPasteFile) {
@@ -776,10 +822,10 @@ export default class PDFPlus extends Plugin {
 			this.app.workspace.onLayoutReady(() => {
 				new Notice(createFragment((el) => {
 					el.append(
-						'PDF++: There is a newer version available! ',
+						'PDF+++: There is a newer version available! ',
 						createEl('a', {
 							text: 'Update now',
-							href: 'obsidian://show-plugin?id=pdf-plus',
+							href: 'https://github.com/HakamAtassi/obsidian-pdf-plus-plus-plus/releases',
 						})
 					);
 				}));
@@ -795,32 +841,32 @@ export default class PDFPlus extends Plugin {
 	private registerHoverLinkSources() {
 		this.registerHoverLinkSource('pdf-plus', {
 			defaultMod: true,
-			display: 'PDF++: backlink highlights'
+			display: 'PDF+++: backlink highlights'
 		});
 
 		this.registerHoverLinkSource(PDFInternalLinkPostProcessor.HOVER_LINK_SOURCE_ID, {
 			defaultMod: true,
-			display: 'PDF++: internal links in PDF (except for citations)'
+			display: 'PDF+++: internal links in PDF (except for citations)'
 		});
 
 		this.registerHoverLinkSource(BibliographyManager.HOVER_LINK_SOURCE_ID, {
 			defaultMod: false,
-			display: 'PDF++: citation links in PDF'
+			display: 'PDF+++: citation links in PDF'
 		});
 
 		this.registerHoverLinkSource(PDFExternalLinkPostProcessor.HOVER_LINK_SOURCE_ID, {
 			defaultMod: true,
-			display: 'PDF++: external links in PDF'
+			display: 'PDF+++: external links in PDF'
 		});
 
 		this.registerHoverLinkSource(PDFOutlineItemPostProcessor.HOVER_LINK_SOURCE_ID, {
 			defaultMod: true,
-			display: 'PDF++: outlines (bookmarks)'
+			display: 'PDF+++: outlines (bookmarks)'
 		});
 
 		this.registerHoverLinkSource(PDFThumbnailItemPostProcessor.HOVER_LINK_SOURCE_ID, {
 			defaultMod: true,
-			display: 'PDF++: thumbnails'
+			display: 'PDF+++: thumbnails'
 		});
 	}
 

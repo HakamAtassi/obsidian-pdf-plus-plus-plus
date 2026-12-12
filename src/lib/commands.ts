@@ -170,6 +170,15 @@ export class PDFPlusCommands extends PDFPlusLibSubmodule {
                 name: 'Create new note for auto-focus or auto-paste',
                 callback: () => this.createNewNote()
             }, {
+                id: 'open-annotation-note',
+                name: 'Open annotation note for this PDF',
+                checkCallback: (checking) => {
+                    const file = this.lib.annotationNote.getActivePDFFile();
+                    if (!file) return false;
+                    if (!checking) this.lib.annotationNote.open(file);
+                    return true;
+                }
+            }, {
                 id: 'copy-debug-info',
                 name: 'Copy debug info',
                 callback: () => this.copyDebugInfo()
@@ -995,7 +1004,7 @@ export class PDFPlusCommands extends PDFPlusLibSubmodule {
             }
             text += `- ${key}: ${value}\n`;
         }
-        text += '\n#### PDF++ debug info\n\n';
+        text += '\n#### PDF+++ debug info\n\n';
         text += '```\n' + JSON.stringify({ settings, styleSettings, styleSheet }) + '\n```\n';
 
         await navigator.clipboard.writeText(text);

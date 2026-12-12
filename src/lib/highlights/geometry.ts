@@ -6,6 +6,8 @@ import { Rect, TextContentItem } from 'typings';
 export type MergedRect = { rect: Rect, indices: number[] };
 
 export class HighlightGeometryLib extends PDFPlusLibSubmodule {
+    /** The part of the line height that lies below the baseline (the same fallback value as PDF.js uses). */
+    static readonly DESCENT_RATIO = 0.22;
 
     /**
      * Returns an array of rectangles that cover the background of the text selection speficied by the given parameters.
@@ -22,16 +24,18 @@ export class HighlightGeometryLib extends PDFPlusLibSubmodule {
 
         // If the selection ends at the beginning of a text content item, 
         // replace the end point with the end of the previous text content item.
-        if (endOffset === 0) {
+        if (endOffset === 0 && endIndex > beginIndex) {
             endIndex--;
-            endOffset = textContentItems[endIndex].str.length;
+            endOffset = textContentItems[endIndex]?.str.length ?? 0;
         }
+        // A link can point to text items that don't exist (e.g. the PDF file has been replaced by another version)
+        endIndex = Math.min(endIndex, textContentItems.length - 1);
 
         for (let index = beginIndex; index <= endIndex; index++) {
             const item = textContentItems[index];
             const textDiv = textDivs[index];
 
-            if (!item.str) continue;
+            if (!item?.str || !textDiv) continue;
 
             // the minimum rectangle that contains all the chars of this text content item
             const rect = this.computeHighlightRectForItem(item, textDiv, index, beginIndex, beginOffset, endIndex, endOffset);
@@ -56,7 +60,37 @@ export class HighlightGeometryLib extends PDFPlusLibSubmodule {
 
         if (mergedRect) results.push({ rect: mergedRect, indices: mergedIndices });
 
+        this.closeGapsBetweenLines(results);
+
         return results;
+    }
+
+    /**
+     * Each rectangle tightly fits the text of a single line, which leaves a thin unhighlighted stripe between
+     * consecutive lines. Extend the rectangles of two consecutive lines of horizontal text to the middle of the
+     * gap between them so that a multi-line highlight looks like a single solid block.
+     */
+    closeGapsBetweenLines(mergedRects: MergedRect[]) {
+        for (let i = 0; i + 1 < mergedRects.length; i++) {
+            const upper = mergedRects[i].rect;
+            const lower = mergedRects[i + 1].rect;
+            const [left1, bottom1, right1, top1] = upper;
+            const [left2, bottom2, right2, top2] = lower;
+            const width1 = right1 - left1, height1 = top1 - bottom1;
+            const width2 = right2 - left2, height2 = top2 - bottom2;
+
+            // Horizontal text only
+            if (!(height1 > 0 && height2 > 0 && width1 > height1 && width2 > height2)) continue;
+            // Must be in the same column...
+            if (Math.min(right1, right2) - Math.max(left1, left2) <= 0) continue;
+            // ...and the second line must be right below the first one (in PDF coordinates, y goes up)
+            const gap = bottom1 - top2;
+            if (gap <= 0 || gap > Math.min(height1, height2)) continue;
+
+            const middle = (bottom1 + top2) / 2;
+            mergedRects[i].rect = [left1, middle, right1, top1];
+            mergedRects[i + 1].rect = [left2, bottom2, right2, middle];
+        }
     }
 
     computeHighlightRectForItem(item: TextContentItem, textDiv: HTMLElement, index: number, beginIndex: number, beginOffset: number, endIndex: number, endOffset: number): Rect | null {
@@ -93,11 +127,15 @@ export class HighlightGeometryLib extends PDFPlusLibSubmodule {
     }
 
     computeHighlightRectForItemFromTextLayer(item: TextContentItem, textDiv: HTMLElement, index: number, beginIndex: number, beginOffset: number, endIndex: number, endOffset: number): Rect | null {
-        // the bounding box of the whole text content item
+        // The bounding box of the whole text content item.
+        // `item.transform[5]` is the baseline of the text, not the bottom of the line. If the box started at
+        // the baseline, descenders ("p", "g", "y", "Q", ...) would stick out below the highlight while there
+        // would be too much room above the text. So we shift the box down by the typical descent of a font.
+        const descent = item.height * HighlightGeometryLib.DESCENT_RATIO;
         const x1 = item.transform[4];
-        const y1 = item.transform[5];
+        const y1 = item.transform[5] - descent;
         const x2 = item.transform[4] + item.width;
-        const y2 = item.transform[5] + item.height;
+        const y2 = item.transform[5] + item.height - descent;
 
         const range = textDiv.doc.createRange();
 

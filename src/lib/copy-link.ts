@@ -48,13 +48,26 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
                 const endIndex = endTextLayerNode.dataset.idx;
                 const beginOffset = getOffsetInTextLayerNode(startTextLayerNode, range.startContainer, range.startOffset);
                 const endOffset = getOffsetInTextLayerNode(endTextLayerNode, range.endContainer, range.endOffset);
-                if (beginIndex !== undefined && endIndex !== undefined && beginOffset !== null && endOffset !== null)
+                if (beginIndex !== undefined && endIndex !== undefined && beginOffset !== null && endOffset !== null) {
+                    let endIdx = +endIndex;
+                    let endOff = endOffset;
+                    // A triple-click often ends the range at the very beginning of the next text layer node.
+                    // Move the end back to the end of the last preceding node that has any text,
+                    // so that the link points to the text that is actually selected.
+                    while (endOff === 0 && endIdx > +beginIndex) {
+                        endIdx--;
+                        const prevNode = pageEl.querySelector<HTMLElement>(`.textLayerNode[data-idx="${endIdx}"]`);
+                        endOff = prevNode?.textContent?.length ?? 0;
+                    }
+                    if (endIdx === +beginIndex && endOff <= beginOffset) return null;
+
                     return {
                         beginIndex: +beginIndex - this.plugin.textDivFirstIdx,
                         beginOffset,
-                        endIndex: +endIndex - this.plugin.textDivFirstIdx,
-                        endOffset
+                        endIndex: endIdx - this.plugin.textDivFirstIdx,
+                        endOffset: endOff
                     };
+                }
             }
         }
         return null;
@@ -552,7 +565,31 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
         return true;
     }
 
-    async autoPaste(text: string): Promise<boolean> {
+    /**
+     * @param pdfFile The PDF file that the text is copied from. If provided and the `autoPasteToAnnotationNote`
+     * option is on, the text is pasted into the annotation note for the PDF file (created if it does not exist).
+     */
+    async autoPaste(text: string, pdfFile?: TFile | null): Promise<boolean> {
+        if (pdfFile && this.settings.autoPasteToAnnotationNote) {
+            try {
+                const annotationNote = await this.lib.annotationNote.findOrCreate(pdfFile);
+                // Show the note in the other tab group first, so that pasting does not open it somewhere else
+                if (this.settings.autoOpenAnnotationNoteBeside) {
+                    const pdfLeaf = this.lib.annotationNote.getPDFLeaf(pdfFile);
+                    if (pdfLeaf) await this.lib.annotationNote.showBeside(pdfLeaf);
+                }
+                // Highlights are collected in the order they are made: always append to the end of the note.
+                // (The cursor is at the start of a note that has just been opened, so pasting at the cursor
+                // would put the new highlight above or inside the existing ones.)
+                await this.pasteTextToFile(text, annotationNote, false, true);
+                this.plugin.lastPasteFile = annotationNote;
+                return true;
+            } catch (err) {
+                console.error(err);
+                new Notice(`${this.plugin.manifest.name}: Failed to paste into the annotation note. Falling back to the regular auto-paste target.`);
+            }
+        }
+
         const file = this.getAutoFocusOrAutoPasteTarget(this.settings.autoPasteTarget);
 
         if (file) { // auto-paste target found
@@ -734,7 +771,11 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
         return { leaf, isExistingLeaf };
     }
 
-    async pasteTextToFile(text: string, file: TFile, forceUseVault = false) {
+    /**
+     * @param append If true, the text is appended to the end of the file even if the
+     * "respect the cursor position" option is on.
+     */
+    async pasteTextToFile(text: string, file: TFile, forceUseVault = false, append = false) {
         const { leaf, isExistingLeaf } = await this.prepareMarkdownLeafForPaste(file);
 
         if (!forceUseVault && leaf && isExistingLeaf && leaf.view instanceof MarkdownView
@@ -754,14 +795,16 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
             // First, I handled this by `setTimeout` but now, I have added the new `forceUseVault` parameter
             // and don't use the combination of `Editor` & `setTimeout` anymore.
 
-            if (this.settings.respectCursorPositionWhenAutoPaste) {
+            const atCursor = this.settings.respectCursorPositionWhenAutoPaste && !append;
+            if (atCursor) {
                 editor.replaceSelection(text);
             } else {
-                let data = editor.getValue();
-                data = data.trimEnd();
-                if (data) data += this.settings.blankLineAboveAppendedContent ? '\n\n' : '\n';
-                data += text;
-                editor.setValue(data);
+                // Replace the trailing whitespace of the note with a separator followed by the text.
+                // Unlike `editor.setValue`, this keeps the undo history and the scroll position.
+                const data = editor.getValue();
+                const trimmed = data.trimEnd();
+                const separator = trimmed ? (this.settings.blankLineAboveAppendedContent ? '\n\n' : '\n') : '';
+                editor.replaceRange(separator + text, editor.offsetToPos(trimmed.length), editor.offsetToPos(data.length));
             }
 
             // MarkdownView's file saving is debounced, so we need to
@@ -771,7 +814,7 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
 
             await this.updateAndRevealCursorInEditor(leaf.view, {
                 focus: this.settings.focusEditorAfterAutoPaste,
-                goEnd: !this.settings.respectCursorPositionWhenAutoPaste
+                goEnd: !atCursor
             });
         } else {
             // Otherwise we just use the vault interface
@@ -875,7 +918,7 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
      */
     async autoFocusOrAutoPaste(evaluated: string, autoPaste?: boolean, palette?: ColorPalette) {
         if (autoPaste || this.settings.autoPaste) {
-            const success = await this.autoPaste(evaluated);
+            const success = await this.autoPaste(evaluated, palette?.child.file);
             if (success) {
                 palette?.setStatus('Link copied & pasted', this.statusDurationMs);
                 if (!this.settings.focusEditorAfterAutoPaste && this.settings.clearSelectionAfterAutoPaste) {

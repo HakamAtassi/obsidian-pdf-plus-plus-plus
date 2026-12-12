@@ -21,6 +21,7 @@ import { PDFBacklinkIndex } from './pdf-backlink-index';
 import { Speech } from './speech';
 import * as utils from 'utils';
 import { DummyFileManager } from './dummy-file-manager';
+import { AnnotationNoteLib } from './annotation-note';
 import { RenderParameters } from 'pdfjs-dist/types/src/display/api';
 
 
@@ -50,6 +51,7 @@ export class PDFPlusLib {
     workspace: WorkspaceLib;
     composer: PDFComposer;
     dummyFileManager: DummyFileManager;
+    annotationNote: AnnotationNoteLib;
     speech: Speech;
 
     utils = utils;
@@ -73,6 +75,7 @@ export class PDFPlusLib {
         this.workspace = new WorkspaceLib(plugin);
         this.composer = new PDFComposer(plugin);
         this.dummyFileManager = new DummyFileManager(plugin);
+        this.annotationNote = new AnnotationNoteLib(plugin);
         this.speech = new Speech(plugin);
     }
 
@@ -1113,7 +1116,7 @@ export class PDFPlusLib {
         detail: string;
     }> {
         const { result: response, error: requestError } = await tryCatchAsync(requestUrl({
-            url: 'https://api.github.com/repos/ryotaushio/obsidian-pdf-plus/releases?per_page=10&page=1',
+            url: 'https://api.github.com/repos/HakamAtassi/obsidian-pdf-plus-plus-plus/releases?per_page=10&page=1',
             headers: {
                 accept: 'application/vnd.github+json',
                 'X-GitHub-Api-Version': '2022-11-28',

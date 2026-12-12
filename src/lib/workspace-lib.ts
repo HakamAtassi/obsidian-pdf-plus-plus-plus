@@ -1,4 +1,5 @@
 import { HoverParent, MarkdownView, OpenViewState, PaneType, Platform, Pos, TFile, View, WorkspaceItem, WorkspaceLeaf, WorkspaceSidedock, WorkspaceSplit, WorkspaceTabs, parseLinktext, requireApiVersion } from 'obsidian';
+import { flashOpacity } from 'utils/flash';
 
 import { PDFPlusLibSubmodule } from './submodule';
 import { BacklinkView, CanvasView, ExcalidrawView, PDFEmbed, PDFView, PDFViewerChild, PDFViewerComponent } from 'typings';
@@ -185,7 +186,66 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
         await markdownLeaf.openLinkText(linktext, sourcePath, openViewState);
         await this.revealLeaf(markdownLeaf);
 
-        return;
+        if (typeof openViewState.eState?.line === 'number') {
+            const line = openViewState.eState.line;
+            // Wait for the editor to render after scrolling to the line: lines outside the viewport have no DOM elements
+            window.requestAnimationFrame(() => window.requestAnimationFrame(() => this.flashBlockInMarkdownLeaf(markdownLeaf, line)));
+        }
+    }
+
+    /**
+     * Make the block around the given line of a note (the whole callout or quote if the line is in one)
+     * pulse once, the same way as the target of a link pulses in the PDF viewer.
+     * Only for the editor (live preview & source mode), not for the reading view.
+     */
+    flashBlockInMarkdownLeaf(leaf: WorkspaceLeaf, line: number) {
+        const view = leaf.view;
+        if (!(view instanceof MarkdownView) || view.getMode() !== 'source') return;
+        const { editor } = view;
+        if (line > editor.lastLine()) return;
+
+        const isQuote = (n: number) => editor.getLine(n).trimStart().startsWith('>');
+        let from = line, to = line;
+        if (isQuote(line)) {
+            while (from > 0 && isQuote(from - 1)) from--;
+            while (to < editor.lastLine() && isQuote(to + 1)) to++;
+        }
+
+        // A callout is either rendered as a single block (.cm-callout) or, when the cursor is inside it, as source lines
+        const els = new Set<HTMLElement>();
+        for (let n = from; n <= to; n++) {
+            const { node, offset } = editor.cm.domAtPos(editor.posToOffset({ line: n, ch: 0 }));
+            const target = node.childNodes[offset] ?? node;
+            const el = (target.instanceOf(HTMLElement) ? target : target.parentElement)?.closest<HTMLElement>('.cm-callout, .cm-line');
+            if (el) els.add(el);
+        }
+        if (!els.size) return;
+
+        // Draw the pulse on an overlay that covers the text only. Tinting the elements themselves would also
+        // light up the empty space around the text, because lines and blocks span the full width of the editor.
+        const scrollEl = editor.cm.scrollDOM;
+        const origin = scrollEl.getBoundingClientRect();
+        scrollEl.querySelector(':scope > .pdf-plus-note-flash')?.remove();
+        const overlayEl = scrollEl.createDiv('pdf-plus-note-flash');
+        for (const el of els) {
+            let left: number, top: number, width: number, height: number;
+            if (el.matches('.cm-callout')) {
+                ({ left, top, width, height } = (el.querySelector('.callout') ?? el).getBoundingClientRect());
+            } else {
+                const range = el.doc.createRange();
+                range.selectNodeContents(el);
+                ({ left, width } = range.getBoundingClientRect());
+                ({ top, height } = el.getBoundingClientRect());
+            }
+            if (!width || !height) continue;
+            overlayEl.createDiv().setCssStyles({
+                left: `${left - origin.left + scrollEl.scrollLeft}px`,
+                top: `${top - origin.top + scrollEl.scrollTop}px`,
+                width: `${width}px`,
+                height: `${height}px`,
+            });
+        }
+        flashOpacity(overlayEl, 0.35).onfinish = () => overlayEl.remove();
     }
 
     /**
@@ -438,6 +498,75 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
      * the view is not deferred and is indeed an instance of a view class corresponding to the file type,
      * do `await leaf.loadIfDeferred()` followed by `if (lib.isPDFView(leaf.view))`.
      */
+    /** Whether the leaf is in the main area of a window, i.e. not in a sidebar. */
+    isInMainArea(leaf: WorkspaceLeaf): boolean {
+        const { leftSplit, rightSplit } = this.app.workspace;
+        const root = leaf.getRoot();
+        return root !== leftSplit && root !== rightSplit;
+    }
+
+    /** All the leaves in the main area of the window that contains the given leaf. */
+    getMainAreaLeaves(leaf: WorkspaceLeaf): WorkspaceLeaf[] {
+        const leaves: WorkspaceLeaf[] = [];
+        this.app.workspace.iterateAllLeaves((other) => {
+            if (other.getRoot() === leaf.getRoot() && other.getContainer() === leaf.getContainer()) leaves.push(other);
+        });
+        return leaves;
+    }
+
+    /** The tab groups in the main area of the window that contains the given leaf, ordered from left to right. */
+    getMainAreaTabGroups(leaf: WorkspaceLeaf): WorkspaceTabs[] {
+        const groups = new Set<WorkspaceTabs>();
+        for (const other of this.getMainAreaLeaves(leaf)) {
+            if (other.parent instanceof WorkspaceTabs) groups.add(other.parent);
+        }
+        const left = (tabs: WorkspaceTabs) => tabs.containerEl.getBoundingClientRect().left;
+        return [...groups].sort((a, b) => left(a) - left(b));
+    }
+
+    /**
+     * The path of the file opened in the leaf if its view is of the given type.
+     * Unlike `leaf.view.file`, this also works for a tab that has not been loaded yet (`DeferredView`).
+     */
+    getFilePathInLeaf(leaf: WorkspaceLeaf, viewType: string): string | null {
+        const viewState = leaf.getViewState();
+        const path = viewState.state?.file;
+        return viewState.type === viewType && typeof path === 'string' ? path : null;
+    }
+
+    /**
+     * Obsidian is about to open the given PDF file in `leaf`, which would replace whatever is in that tab.
+     * Return the leaf that it should be opened in instead:
+     * 
+     * - `leaf` itself if it is an empty tab, already shows this PDF, or is not a regular tab of the main area.
+     * - The tab that already shows this PDF, if any.
+     * - A new tab next to `leaf` if `leaf` shows another PDF.
+     * - A new tab among the other PDFs if `leaf` shows something else (typically a note in the right
+     *   tab group) and PDFs are open in another tab group. This keeps PDFs and notes in their own tab groups.
+     * - Otherwise `leaf` itself, i.e. Obsidian's default behavior.
+     */
+    getLeafToOpenPDFInsteadOf(leaf: WorkspaceLeaf, file: TFile): WorkspaceLeaf {
+        const tabs = leaf.parent;
+        if (!(tabs instanceof WorkspaceTabs) || !this.isInMainArea(leaf)) return leaf;
+        if (leaf.getViewState().type === 'empty' || this.getFilePathInLeaf(leaf, 'pdf') === file.path) return leaf;
+
+        const pdfLeaves = this.getMainAreaLeaves(leaf).filter((other) => other.getViewState().type === 'pdf');
+
+        const existing = pdfLeaves.find((other) => this.getFilePathInLeaf(other, 'pdf') === file.path);
+        if (existing) return existing;
+
+        if (leaf.getViewState().type === 'pdf') {
+            return this.app.workspace.createLeafInParent(tabs, tabs.children.indexOf(leaf) + 1);
+        }
+
+        const pdfTabs = pdfLeaves.map((other) => other.parent).find((parent) => parent instanceof WorkspaceTabs && parent !== tabs);
+        if (pdfTabs instanceof WorkspaceTabs) {
+            return this.app.workspace.createLeafInParent(pdfTabs, pdfTabs.children.length);
+        }
+
+        return leaf;
+    }
+
     getExistingLeafForFile(file: TFile): WorkspaceLeaf | null {
         // Get the view type that corresponds to the file extension.
         // e.g. 'markdown' for '.md', 'pdf' for '.pdf'

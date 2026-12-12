@@ -290,12 +290,23 @@ export class RectangleCache extends PDFPlusComponent {
      */
     computeRectsForSelection(pageNumber: number, id: string) {
         const pageView = this.child.getPage(pageNumber);
-        const { beginIndex, beginOffset, endIndex, endOffset } = PDFPageBacklinkIndex.selectionIdToParams(id);
+        const { beginIndex, endIndex, ...offsets } = PDFPageBacklinkIndex.selectionIdToParams(id);
+        let { beginOffset, endOffset } = offsets;
 
         const textLayer = pageView.textLayer;
         if (!textLayer) return null;
         const textLayerInfo = getTextLayerInfo(textLayer);
         if (!textLayerInfo || !textLayerInfo.textDivs.length) return null;
+
+        // Repair links created by a triple-click before the offset calculation was fixed
+        // (see `getOffsetInTextLayerNode`): they start at the end of the first text item and
+        // end past the end of the last one, which can never happen for a correct link.
+        const beginLength = textLayerInfo.textDivs[beginIndex]?.textContent?.length;
+        const endLength = textLayerInfo.textDivs[endIndex]?.textContent?.length;
+        if (beginLength && endLength && beginOffset === beginLength && endOffset > endLength) {
+            beginOffset = 0;
+            endOffset = endLength;
+        }
 
         const rects = this.lib.highlight.geometry.computeMergedHighlightRects(textLayerInfo, beginIndex, beginOffset, endIndex, endOffset);
         return rects;
@@ -337,6 +348,98 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
         this.registerEvent(this.index.on('update', () => {
             this.visualize();
         }));
+
+        this.registerMouseEventForwarding();
+    }
+
+    /**
+     * The highlight rectangles for text selections are transparent to the pointer (`pointer-events: none`
+     * in styles.css). Otherwise they sit on top of the text layer and make it impossible to select
+     * text that is already highlighted.
+     * 
+     * In exchange, we have to find the rectangle under the pointer by ourselves and forward mouse events to it,
+     * so that the handlers registered in `BacklinkDomManager` (hover preview, context menu, ...) keep working.
+     * A double-click is forwarded right away. If it turns out to be the start of a triple-click, the third click
+     * still selects the line as usual; the note has merely been shown next to the PDF in the meantime.
+     */
+    registerMouseEventForwarding() {
+        const containerEl = this.child.containerEl;
+        let hoveredEl: HTMLElement | null = null;
+
+        const findRectEl = (evt: MouseEvent): HTMLElement | null => {
+            const target = evt.target;
+            if (!target || !(target as Node).instanceOf?.(HTMLElement)) return null;
+            const pageEl = (target as HTMLElement).closest<HTMLElement>('.page');
+            if (!pageEl) return null;
+
+            const rectEls = pageEl.querySelectorAll<HTMLElement>('.pdf-plus-backlink-highlight-layer .pdf-plus-backlink-selection');
+            for (const rectEl of Array.from(rectEls)) {
+                const { left, right, top, bottom } = rectEl.getBoundingClientRect();
+                if (left <= evt.clientX && evt.clientX <= right && top <= evt.clientY && evt.clientY <= bottom) {
+                    return rectEl;
+                }
+            }
+            return null;
+        };
+
+        const forward = (rectEl: HTMLElement, type: string, evt: MouseEvent, relatedTarget: EventTarget | null = null) => {
+            const win = rectEl.win as Window & typeof globalThis;
+            rectEl.dispatchEvent(new win.MouseEvent(type, {
+                bubbles: false,
+                cancelable: true,
+                view: win,
+                clientX: evt.clientX,
+                clientY: evt.clientY,
+                screenX: evt.screenX,
+                screenY: evt.screenY,
+                ctrlKey: evt.ctrlKey,
+                metaKey: evt.metaKey,
+                shiftKey: evt.shiftKey,
+                altKey: evt.altKey,
+                button: evt.button,
+                buttons: evt.buttons,
+                relatedTarget,
+            }));
+        };
+
+        const setHovered = (rectEl: HTMLElement | null, evt: MouseEvent) => {
+            if (rectEl === hoveredEl) return;
+            if (hoveredEl?.isConnected) forward(hoveredEl, 'mouseout', evt, evt.target);
+            hoveredEl = rectEl;
+            if (rectEl) forward(rectEl, 'mouseover', evt);
+        };
+
+        // Hit-testing reads the layout of every highlight on the page, so do it at most once per frame
+        let pendingMove: MouseEvent | null = null;
+        this.registerDomEvent(containerEl, 'mousemove', (evt) => {
+            const scheduled = !!pendingMove;
+            pendingMove = evt;
+            if (scheduled) return;
+            evt.win.requestAnimationFrame(() => {
+                const lastEvt = pendingMove;
+                pendingMove = null;
+                // Do not show hover previews etc. while the user is selecting text
+                if (lastEvt) setHovered(lastEvt.buttons ? null : findRectEl(lastEvt), lastEvt);
+            });
+        });
+        this.registerDomEvent(containerEl, 'mouseleave', (evt) => {
+            pendingMove = null;
+            setHovered(null, evt);
+        });
+        this.registerDomEvent(containerEl, 'contextmenu', (evt) => {
+            if (!evt.isTrusted) return;
+            const rectEl = findRectEl(evt);
+            if (rectEl) forward(rectEl, 'contextmenu', evt);
+        }, { capture: true });
+
+        this.registerDomEvent(containerEl, 'dblclick', (evt) => {
+            if (!evt.isTrusted || !this.settings.doubleClickHighlightToOpenBacklink) return;
+            const rectEl = findRectEl(evt);
+            if (!rectEl) return;
+            // The double-click has selected a word; drop that selection before going to the note
+            rectEl.win.getSelection()?.empty();
+            forward(rectEl, 'dblclick', evt);
+        });
     }
 
     shouldVisualizeBacklinks(): boolean {
@@ -424,8 +527,15 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
         const rects = this.rectangleCache.getRectsForSelection(pageNumber, id);
         if (!rects) return;
 
+        // All the rectangles of a selection go into a single group element. The opacity is applied to the group
+        // as a whole (see styles.css), so the parts where rectangles overlap each other do not get darker.
+        const groupEl = this.lib.highlight.viewer.getPDFPlusBacklinkHighlightLayer(pageView)
+            .createDiv('pdf-plus-backlink-selection-group');
+        this.domManager.onClearDomInPage(pageNumber, () => groupEl.remove());
+
         for (const { rect, indices } of rects) {
             const rectEl = this.lib.highlight.viewer.placeRectInPage(rect, pageView);
+            groupEl.appendChild(rectEl);
             rectEl.addClasses(['pdf-plus-backlink', 'pdf-plus-backlink-selection']);
 
             // font-size is used to set the padding of this highlight in em unit

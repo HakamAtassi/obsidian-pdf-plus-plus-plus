@@ -1,6 +1,6 @@
 /* @settings
 
-name: PDF++
+name: PDF+++
 id: pdf-plus
 settings:
     - 
@@ -15,7 +15,7 @@ settings:
         min: 0
         max: 1
         step: 0.01
-        default: 0.2
+        default: 0.4
     -
         id: pdf-plus-highlight-padding-vertical-em
         title: Highlight padding (top & bottom)
@@ -361,6 +361,14 @@ settings:
     z-index: 2;
     transform-origin: 0 0;
     pointer-events: none;
+    /* PDF+++: blend like a real highlighter pen, so that the highlighted text stays crisp black
+       instead of being washed out by the colour on top of it. */
+    mix-blend-mode: multiply;
+}
+
+/* A PDF adapted to the dark theme has a dark page, on which "multiply" would make highlights invisible. */
+.theme-dark .pdf-container.mod-themed :is(.pdf-plus-backlink-highlight-layer, .pdf-plus-focus-layer) {
+    mix-blend-mode: normal;
 }
 
 .pdf-plus-backlink-highlight-layer .pdf-plus-backlink {
@@ -370,7 +378,22 @@ settings:
 
 .pdf-plus-backlink-highlight-layer .pdf-plus-backlink.pdf-plus-backlink-selection {
     box-sizing: content-box;
-    cursor: text;
+    /* Let the pointer through to the text layer so that highlighted text can be selected again.
+       Mouse events are forwarded in PDFViewerBacklinkVisualizer.registerMouseEventForwarding. */
+    pointer-events: none;
+}
+
+/* PDF+++: the rectangles of one text selection. The opacity is applied to the group, not to each rectangle,
+   so that overlapping rectangles don't produce darker bands. */
+.pdf-plus-backlink-selection-group {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: var(--pdf-plus-highlight-opacity, 0.4);
+}
+
+body.pdf-plus-backlink-selection-underline .pdf-plus-backlink-selection-group {
+    opacity: 1;
 }
 
 .pdf-plus-backlink-highlight-layer .rect-highlight {
@@ -380,7 +403,7 @@ settings:
 }
 
 body:not(.pdf-plus-backlink-selection-underline) .pdf-plus-backlink-highlight-layer .pdf-plus-backlink.pdf-plus-backlink-selection {
-    background-color: rgb(from var(--pdf-plus-color) r g b / var(--pdf-plus-highlight-opacity, 0.2));
+    background-color: var(--pdf-plus-color);
     padding: var(--pdf-plus-highlight-padding-vertical-em, var(--pdf-plus-highlight-padding-default-em)) var(--pdf-plus-highlight-padding-horizontal-em, var(--pdf-plus-highlight-padding-default-em));
     margin: calc(var(--pdf-plus-highlight-padding-vertical-em, var(--pdf-plus-highlight-padding-default-em)) * -1) calc(var(--pdf-plus-highlight-padding-horizontal-em, var(--pdf-plus-highlight-padding-default-em)) * -1);
     border-radius: var(--pdf-plus-highlight-border-radius, 0.1em);
@@ -691,4 +714,58 @@ body {
 body.pdf-plus-vim-hint-inverted {
     --pdf-plus-vim-hint-color: var(--text-on-accent);
     --pdf-plus-vim-hint-background-color: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
+}
+
+/* PDF+++: make the temporary highlight shown after opening a link to a text selection impossible to miss.
+   Obsidian's default is a plain yellow background, which is almost invisible on top of a yellow backlink highlight.
+   Embeds and hover previews keep the default look because their highlight is persistent. */
+.pdf-plus-focus-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 3;
+    mix-blend-mode: multiply;
+}
+
+.pdf-plus-focus-flash-group {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    /* Only visible while it is animated (see ViewerHighlightLib.flashTextRange) */
+    opacity: 0;
+}
+
+.pdf-plus-focus-flash {
+    position: absolute;
+    box-sizing: content-box;
+    padding: 2px;
+    margin: -2px;
+    border-radius: 2px;
+    background-color: #ff9d00;
+}
+
+.textLayer .mod-focused:not(.pdf-embed .mod-focused) {
+    background-color: transparent;
+}
+
+/* PDF+++: the same pulse in a note, over the text of the block that a highlight in the PDF comes from */
+.pdf-plus-note-flash {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 1;
+}
+
+.pdf-plus-note-flash > div {
+    position: absolute;
+    box-sizing: content-box;
+    padding: 0 3px;
+    margin: 0 -3px;
+    border-radius: 3px;
+    background-color: #ff9d00;
 }

@@ -24,6 +24,9 @@ export const patchPagePreview = (plugin: PDFPlus): boolean => {
                 }
 
                 if (file?.extension === 'pdf' && sourcePath.endsWith('.md')) {
+                    // No popover preview of the PDF when hovering over a PDF link in a note
+                    if (plugin.settings.noHoverPreviewForPDFLinks) return;
+
                     if (plugin.settings.hoverPDFLinkToOpen) {
                         // If the target PDF is already opened in a tab, open PDF link in that tab
                         // instead of showing popover preview

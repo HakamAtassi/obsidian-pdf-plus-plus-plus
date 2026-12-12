@@ -1,7 +1,7 @@
 {
-    "name": "obsidian-pdf-plus",
-    "version": "0.40.31",
-    "description": "The most Obsidian-native PDF annotation tool ever.",
+    "name": "obsidian-pdf-plus-plus-plus",
+    "version": "0.41.0",
+    "description": "A fork of PDF++ with reliable triple-click highlights, simpler highlight menus, and one annotation note per PDF.",
     "scripts": {
         "dev": "node esbuild.config.mjs",
         "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
@@ -10,7 +10,7 @@
         "version": "node version-bump.mjs && git add manifest.json versions.json"
     },
     "keywords": [],
-    "author": "Ryota Ushio",
+    "author": "Hakam Atassi (fork of PDF++ by Ryota Ushio)",
     "license": "MIT",
     "devDependencies": {
         "@cantoo/pdf-lib": "^2.4.3",

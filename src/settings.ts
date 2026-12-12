@@ -76,14 +76,14 @@ export const DEFAULT_BACKLINK_HOVER_COLOR = 'green';
 
 const ACTION_ON_CITATION_HOVER = {
 	'none': 'Same as other internal links',
-	'pdf-plus-bib-popover': 'PDF++\'s custom bibliography popover',
+	'pdf-plus-bib-popover': 'PDF+++\'s custom bibliography popover',
 	'google-scholar-popover': 'Google Scholar popover',
 } as const;
 
 const MOBILE_COPY_ACTIONS = {
 	'text': 'Copy text',
 	'obsidian': 'Obsidian default (copy as quote)',
-	'pdf-plus': 'Run PDF++\'s copy command',
+	'pdf-plus': 'Run PDF+++\'s copy command',
 } as const;
 
 export interface PDFPlusSettings {
@@ -144,6 +144,7 @@ export interface PDFPlusSettings {
 	syncDefaultColorPaletteAction: boolean;
 	proxyMDProperty: string;
 	hoverPDFLinkToOpen: boolean;
+	noHoverPreviewForPDFLinks: boolean;
 	ignoreHeightParamInPopoverPreview: boolean;
 	filterBacklinksByPageDefault: boolean;
 	showBacklinkToPage: boolean;
@@ -247,6 +248,11 @@ export interface PDFPlusSettings {
 	copyOutlineAsHeadingsMinLevel: number;
 	newFileNameFormat: string;
 	newFileTemplatePath: string;
+	autoPasteToAnnotationNote: boolean;
+	autoOpenAnnotationNoteBeside: boolean;
+	keepOpenPDFTabs: boolean;
+	annotationNoteFolder: string;
+	annotationNoteNameFormat: string;
 	newPDFLocation: NewFileLocation;
 	newPDFFolderPath: string;
 	rectEmbedStaticImage: boolean;
@@ -419,6 +425,7 @@ export const DEFAULT_SETTINGS: PDFPlusSettings = {
 	syncDefaultColorPaletteAction: false,
 	proxyMDProperty: 'PDF',
 	hoverPDFLinkToOpen: false,
+	noHoverPreviewForPDFLinks: true,
 	ignoreHeightParamInPopoverPreview: true,
 	filterBacklinksByPageDefault: true,
 	showBacklinkToPage: true,
@@ -507,7 +514,7 @@ export const DEFAULT_SETTINGS: PDFPlusSettings = {
 	executeCommandWhenTargetNotIdentified: true,
 	commandToExecuteWhenTargetNotIdentified: 'switcher:open',
 	autoPasteTargetDialogTimeoutSec: 20,
-	autoCopyToggleRibbonIcon: true,
+	autoCopyToggleRibbonIcon: false,
 	autoCopyIconName: 'highlighter',
 	autoFocusToggleRibbonIcon: true,
 	autoFocusIconName: 'zap',
@@ -534,6 +541,11 @@ export const DEFAULT_SETTINGS: PDFPlusSettings = {
 	copyOutlineAsHeadingsMinLevel: 2,
 	newFileNameFormat: '',
 	newFileTemplatePath: '',
+	autoPasteToAnnotationNote: true,
+	autoOpenAnnotationNoteBeside: true,
+	keepOpenPDFTabs: true,
+	annotationNoteFolder: 'Annotations',
+	annotationNoteNameFormat: '{{file.basename}}',
 	newPDFLocation: 'current',
 	newPDFFolderPath: '',
 	rectEmbedStaticImage: false,
@@ -1092,12 +1104,12 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		};
 
 		return this.addHeading(
-			'Support development',
+			'Support the original author',
 			'funding',
 			'lucide-heart',
 			({ iconEl }) => postProcessIcon(iconEl)
 		)
-			.setDesc('If you find PDF++ helpful, please consider supporting the development to help me keep this plugin alive.\n\nIf you prefer PayPal, please make donations via Ko-fi. Thank you!')
+			.setDesc('PDF+++ is a fork of PDF++ by Ryota Ushio, who wrote almost all of this plugin. If you find it helpful, please consider supporting him. The buttons below go to his donation pages.')
 			.then((setting) => {
 				const infoEl = setting.infoEl;
 				const iconEl = setting.settingEl.firstElementChild;
@@ -1617,7 +1629,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			], el);
 			const linkEl = document.getElementById('pdf-plus-funding-link-placeholder');
 			if (linkEl) {
-				linkEl.textContent = 'Help me keep PDF++ alive!';
+				linkEl.textContent = 'Support Ryota Ushio, the author of the original PDF++';
 				linkEl.onclick = (evt) => {
 					this.scrollToHeading('funding', { behavior: 'smooth' });
 					this.updateHeaderElClassOnScroll(evt);
@@ -1629,7 +1641,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		this.addHeading('Editing PDF files', 'edit', 'lucide-save')
 			.then((setting) => {
 				this.renderMarkdown([
-					'By allowing PDF++ to modify PDF files directly, you can:',
+					'By allowing PDF+++ to modify PDF files directly, you can:',
 					'- Add, edit and delete highlights and links in PDF files.',
 					'- Add, insert, delete or extract PDF pages and auto-update links.',
 					'- Add, rename, move and delete outline items.',
@@ -1642,7 +1654,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			.setName('Enable PDF editing')
 			.then((setting) => {
 				this.renderMarkdown([
-					'PDF++ will not modify PDF files themselves unless you turn on this option. <span style="color: var(--text-warning);">The author assumes no responsibility for any data corruption. Please make sure you have a backup of your files.</span> Also note that PDF++ currently does not support editing encrypted PDFs.',
+					'PDF+++ will not modify PDF files themselves unless you turn on this option. <span style="color: var(--text-warning);">The author assumes no responsibility for any data corruption. Please make sure you have a backup of your files.</span> Also note that PDF+++ currently does not support editing encrypted PDFs.',
 				], setting.descEl);
 			});
 		if (this.plugin.settings.enablePDFEdit) {
@@ -1702,7 +1714,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		}
 		this.addSetting('ignoreExistingMarkdownTabIn')
 			.setName('Ignore existing markdown tabs in...')
-			.setDesc('If some notes are opened in the ignored splits, PDF++ will still open the backlink in the way specified in the previous setting. For example, you might want to ignore the left sidebar if you are pinning a certain note (e.g. daily note) in it.');
+			.setDesc('If some notes are opened in the ignored splits, PDF+++ will still open the backlink in the way specified in the previous setting. For example, you might want to ignore the left sidebar if you are pinning a certain note (e.g. daily note) in it.');
 		const splits = {
 			'leftSplit': 'Left sidebar',
 			'rightSplit': 'Right sidebar',
@@ -1832,7 +1844,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			}));
 
 
-		this.addHeading('PDF++ callouts', 'callout', 'lucide-quote')
+		this.addHeading('PDF+++ callouts', 'callout', 'lucide-quote')
 			.then((setting) => {
 				this.renderMarkdown(
 					'Create [callouts](https://help.obsidian.md/Editing+and+formatting/Callouts) with the same color as the highlight color without any CSS snippet scripting.',
@@ -1840,7 +1852,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 				);
 			});
 		this.addToggleSetting('useCallout')
-			.setName('Use PDF++ callouts')
+			.setName('Use PDF+++ callouts')
 			.then((setting) => {
 				this.renderMarkdown([
 					'You can also disable this option and choose to use your own custom [CSS snippets](https://help.obsidian.md/Extending+Obsidian/CSS+snippets). See our [README](https://github.com/RyotaUshio/obsidian-pdf-plus?tab=readme-ov-file#css-customization) for the details.'
@@ -1970,7 +1982,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		this.addHeading('Context menu in PDF viewer', 'context-menu', 'lucide-mouse-pointer-click')
 			.setDesc('(Desktop & tablet only) Customize the behavior of the context menu that pops up when you right-click in the PDF viewer. For mobile users, see also the next section.');
 		this.addToggleSetting('replaceContextMenu', () => this.redisplay())
-			.setName('Replace the built-in context menu with PDF++\'s custom menu');
+			.setName('Replace the built-in context menu with PDF+++\'s custom menu');
 		if (!this.plugin.settings.replaceContextMenu) {
 			this.addSetting()
 				.setName('Display text format')
@@ -2117,7 +2129,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			.setName('Set up hotkeys for copying links')
 			.then((setting) => {
 				this.renderMarkdown([
-					'PDF++ offers two commands for quickly copying links via hotkeys.',
+					'PDF+++ offers two commands for quickly copying links via hotkeys.',
 					'',
 					'1. **Copy link to selection or annotation:**',
 					'   Copies a link to the text selection or focused annotation in the PDF viewer, which is formatted according to the options specified in the PDF toolbar.',
@@ -2141,7 +2153,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		this.addSetting()
 			.then((setting) => {
 				this.renderMarkdown([
-					'PDF++ also offers the following commands for reducing mouse clicks on the PDF toolbar by assigning hotkeys to them.',
+					'PDF+++ also offers the following commands for reducing mouse clicks on the PDF toolbar by assigning hotkeys to them.',
 					'',
 					'- **Show outline** / **show thumbnail**',
 					'- **Close PDF siderbar**',
@@ -2185,7 +2197,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 				'- `file` or `pdf`: The PDF file ([`TFile`](https://docs.obsidian.md/Reference/TypeScript+API/TFile)). Use `file.basename` for the file name without extension, `file.name` for the file name with extension, `file.path` for the full path relative to the vault root, etc.',
 				'- `page`: The page number (`Number`). The first page is always page 1.',
 				'- `pageLabel`: The page number displayed in the counter in the toolbar (`String`). This can be different from `page`.',
-				'    - **Tip**: You can modify page labels with PDF++\'s "Edit page labels" command.',
+				'    - **Tip**: You can modify page labels with PDF+++\'s "Edit page labels" command.',
 				'- `pageCount`: The total number of pages (`Number`).',
 				'- `text` or `selection`: The selected text (`String`). In the case of links to annotations written directly in the PDF file, this is the text covered by the annotation.',
 				'- `comment`: In the case of links to annotations written directly in the PDF file, this is the comment associated with the annotation (`String`). Otherwise, it is an empty string `""`.',
@@ -2214,7 +2226,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 					'<span style="color: var(--text-warning);">[Dataview](obsidian://show-plugin?id=dataview)\'s inline field syntax such as `' + this.plugin.settings.proxyMDProperty + ':: [[file.pdf]]` is supported for the time being, but it is deprecated and will likely not work in the future.</span>',
 					'',
 					'Remarks:',
-					'- Make sure the associated markdown file can be uniquely identified. For example, if you have two markdown files `file1.md` and `file2.md` and both of their `' + this.plugin.settings.proxyMDProperty + '` properties point to the same PDF file, PDF++ cannot determine which markdown file is associated with `file.pdf`. However, PDF++ v1.0.0 or later will add support for this.',
+					'- Make sure the associated markdown file can be uniquely identified. For example, if you have two markdown files `file1.md` and `file2.md` and both of their `' + this.plugin.settings.proxyMDProperty + '` properties point to the same PDF file, PDF+++ cannot determine which markdown file is associated with `file.pdf`. However, PDF+++ v1.0.0 or later will add support for this.',
 					'- If you are in Source Mode, be sure to enclose the link in double quotes.',
 				], setting.descEl);
 			});
@@ -2416,7 +2428,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			this.showConditionally(
 				this.addToggleSetting('closeHoverEditorWhenLostFocus')
 					.setName('Close Hover Editor when it loses focus')
-					.setDesc('This option will not affect the behavior of Hover Editor outside of PDF++.'),
+					.setDesc('This option will not affect the behavior of Hover Editor outside of PDF+++.'),
 				() => this.plugin.settings.howToOpenAutoFocusTargetIfNotOpened === 'hover-editor'
 			);
 			this.addToggleSetting('closeSidebarWhenLostFocus')
@@ -2429,8 +2441,8 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		}
 		this.addToggleSetting('executeCommandWhenTargetNotIdentified', () => this.redisplay())
 			.setName('Execute command when target file cannot be determined')
-			.setDesc('When PDF++ cannot determine which markdown file to focus on or paste to, it will execute the command specified in the next option to let you pick a target file.');
-		const commandName = this.app.commands.findCommand(`${this.plugin.manifest.id}:create-new-note`)?.name ?? 'PDF++: Create new note for auto-focus or auto-paste';
+			.setDesc('When PDF+++ cannot determine which markdown file to focus on or paste to, it will execute the command specified in the next option to let you pick a target file.');
+		const commandName = this.app.commands.findCommand(`${this.plugin.manifest.id}:create-new-note`)?.name ?? 'PDF+++: Create new note for auto-focus or auto-paste';
 		if (this.plugin.settings.executeCommandWhenTargetNotIdentified) {
 			this.addSetting('commandToExecuteWhenTargetNotIdentified')
 				.setName('Command to execute')
@@ -2506,6 +2518,33 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 						this.plugin.saveSettings();
 					});
 			});
+
+
+		this.addHeading('Annotation notes', 'annotation-note', 'lucide-notebook-pen')
+			.setDesc('An annotation note is the markdown file that collects the highlights of a PDF file. Right-click a PDF file and choose "Open annotation note", or run the "Open annotation note for this PDF" command (you can assign a hotkey to it), to open the note. It is created automatically if it does not exist yet.');
+		this.addToggleSetting('autoPasteToAnnotationNote')
+			.setName('Auto-paste into the annotation note')
+			.setDesc('When auto-paste is on, paste highlights into the annotation note of the PDF file instead of the last active or last pasted note. The annotation note is created if it does not exist yet.');
+		this.addToggleSetting('autoOpenAnnotationNoteBeside')
+			.setName('Show the annotation note next to the PDF')
+			.setDesc('When you open or switch to a PDF that has an annotation note, show that note in the tab group on its right (the other half of a split). Each note gets its own tab; switching to another PDF brings the matching tab to the front. A note that you close stays closed until you switch to another PDF or make a highlight. If the PDF has no annotation note, it is shown there once your first highlight creates it.');
+		this.addToggleSetting('keepOpenPDFTabs')
+			.setName('Never replace an open PDF')
+			.setDesc('Opening a PDF never replaces what is in the current tab: it opens in a new tab next to the current PDF, or among the other open PDFs if the current tab is a note in another tab group. If the PDF is already open, its tab is shown instead. An empty tab is used as is.');
+		this.addTextSetting('annotationNoteFolder', 'Annotations')
+			.setName('Annotation note folder')
+			.setDesc('New annotation notes are created in this folder. An existing note in this folder that already contains highlights of the PDF file is also recognized as its annotation note.')
+			.then((setting) => {
+				const inputEl = (setting.components[0] as TextComponent).inputEl;
+				new FuzzyFolderSuggest(this.app, inputEl)
+					.onSelect(({ item: folder }) => {
+						this.plugin.settings.annotationNoteFolder = folder.path;
+						this.plugin.saveSettings();
+					});
+			});
+		this.addTextSetting('annotationNoteNameFormat', '{{file.basename}}')
+			.setName('Annotation note name format')
+			.setDesc('The name of a newly created annotation note. `file` is the PDF file. Leave blank to use the PDF file name.');
 
 
 		this.addHeading('PDF Annotations', 'annot', 'lucide-message-square');
@@ -2627,7 +2666,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 						this.renderMarkdown([
 							'The path to the [AnyStyle](https://github.com/inukshuk/anystyle) executable. ',
 							'',
-							'PDF++ extracts the bibliography text from the PDF file for each citation link and uses AnyStyle to convert the extracted text into a structured metadata.',
+							'PDF+++ extracts the bibliography text from the PDF file for each citation link and uses AnyStyle to convert the extracted text into a structured metadata.',
 							'It works just fine without AnyStyle, but you can further boost the visibility by installing it and providing its path here.',
 							'',
 							'Note: This setting is saved in the [local storage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage) instead of `data.json` in the plugin folder.'
@@ -2844,7 +2883,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 					'Each page in a PDF document can be assigned a ***page label***, which can be different from the page indices.',
 					'For example, a book might have a preface numbered as "i", "ii", "iii", ... and the main content numbered as "1", "2", "3", ...',
 					'',
-					'PDF++ allows you to choose whether page labels should be kept unchanged or updated when inserting/removing/extracting pages. [Learn more](https://github.com/RyotaUshio/obsidian-pdf-plus/wiki/Page-labels)',
+					'PDF+++ allows you to choose whether page labels should be kept unchanged or updated when inserting/removing/extracting pages. [Learn more](https://github.com/RyotaUshio/obsidian-pdf-plus/wiki/Page-labels)',
 					'',
 					'You can also modify page labels directly using the command "Edit page labels".'
 				], setting.descEl);
@@ -2919,6 +2958,9 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 				'If there is a PDF file opened in a tab, clicking a PDF link will first create a new tab next to it and then open the target PDF file in the created tab. This is especially useful when you are spliting the workspace vertically or horizontally and want PDF files to be always opened in one side. This option will be ignored when you press [modifier keys](https://help.obsidian.md/User+interface/Use+tabs+in+Obsidian#Open+a+link) to explicitly specify how to open the link.',
 				setting.descEl
 			));
+		this.addToggleSetting('noHoverPreviewForPDFLinks')
+			.setName('No popover preview when hovering over a PDF link')
+			.setDesc('If enabled, hovering over a link to a PDF file in a note does nothing. Click the link to open it in the PDF viewer. Links to other notes are not affected.');
 		this.addToggleSetting('hoverPDFLinkToOpen')
 			.setName('Open PDF link instead of showing popover preview when target PDF is already opened')
 			.setDesc(`Press ${getModifierNameInPlatform('Mod').toLowerCase()} while hovering a PDF link to actually open it if the target PDF is already opened in another tab.`);
@@ -2962,7 +3004,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			.setName('Trim selection/annotation embeds')
 			.then((setting) => {
 				this.renderMarkdown([
-					'<span style="color: var(--text-warning);">(Deprecated in favor of the <a href="https://ryotaushio.github.io/obsidian-pdf-plus/embedding-rectangular-selections.html" class="external-link" target="_blank" rel="noopener">rectangular selection embed feature</a> introduced in PDF++ 0.36.0)</span>',
+					'<span style="color: var(--text-warning);">(Deprecated in favor of the <a href="https://ryotaushio.github.io/obsidian-pdf-plus/embedding-rectangular-selections.html" class="external-link" target="_blank" rel="noopener">rectangular selection embed feature</a> introduced in PDF+++ 0.36.0)</span>',
 					'When embedding a selection or an annotation from a PDF file, only the target selection/annotation and its surroundings are displayed rather than the entire page.'
 				], setting.descEl);
 			});
@@ -3009,7 +3051,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 			this.addDropdownSetting(
 				'backlinkHoverColor',
 				['', ...Object.keys(this.plugin.settings.colors)],
-				(option) => option || 'PDF++ default',
+				(option) => option || 'PDF+++ default',
 				() => this.plugin.loadStyle()
 			)
 				.setName('Highlight color for hover sync (Backlinks pane → PDF viewer)')
@@ -3192,7 +3234,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 				.setName('Vimrc file path (optional)')
 				.then(async (setting) => {
 					await this.renderMarkdown([
-						'Only the [Ex commands supported by PDF++](https://github.com/RyotaUshio/obsidian-pdf-plus/blob/main/src/vim/ex-commands.ts) are allowed.',
+						'Only the [Ex commands supported by PDF+++](https://github.com/RyotaUshio/obsidian-pdf-plus/blob/main/src/vim/ex-commands.ts) are allowed.',
 						'',
 						'Example (not necessarily recommendations):',
 						'```',
@@ -3214,7 +3256,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 						'map <C-i> :obcommand app:go-forward',
 						'```',
 						'',
-						'After changing the path or the file content, you need to reopen the PDF viewer. If the vimrc file is a hidden file or is under a hidden folder, you need to reload PDF++ or the app.',
+						'After changing the path or the file content, you need to reopen the PDF viewer. If the vimrc file is a hidden file or is under a hidden folder, you need to reload PDF+++ or the app.',
 					], setting.descEl);
 
 					const inputEl = (setting.components[0] as TextComponent).inputEl;
@@ -3284,7 +3326,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 						'',
 						'This is inspired by [Tridactyl](https://github.com/tridactyl/tridactyl)\'s hint mode.',
 						'',
-						'Also check out Style Settings > PDF++ > Vim keybindings > Hint mode.'
+						'Also check out Style Settings > PDF+++ > Vim keybindings > Hint mode.'
 					], setting.descEl);
 				}),
 			this.addTextSetting('vimHintChars')
@@ -3323,7 +3365,7 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 		this.addHeading('Misc', 'misc', 'lucide-more-horizontal');
 		this.addToggleSetting('autoCheckForUpdates', () => this.plugin.checkForUpdatesIfNeeded())
 			.setName('Automatically check for updates')
-			.setDesc('If enabled, PDF++ will automatically check for updates every 24 hours and notify you if a new version is available.');
+			.setDesc('If enabled, PDF+++ will automatically check for updates every 24 hours and notify you if a new version is available.');
 		this.addToggleSetting('fixObsidianTextSelectionBug')
 			.setName(`Fix Obsidian 1.9's text selection bug`)
 			.then((setting) => {
@@ -3376,12 +3418,12 @@ export class PDFPlusSettingTab extends PluginSettingTab {
 					}
 				})
 				.setName('"PATH" environment variable')
-				.setDesc('Provide the "PATH" environment variable for PDF++ to run shell commands without the full paths specified. In MacOS and Linux, you can run "echo $PATH" in Terminal and then copy & paste the result here. Currently, it will be used only when you run ":!<command>" in Vim mode.');
+				.setDesc('Provide the "PATH" environment variable for PDF+++ to run shell commands without the full paths specified. In MacOS and Linux, you can run "echo $PATH" in Terminal and then copy & paste the result here. Currently, it will be used only when you run ":!<command>" in Vim mode.');
 		}
 
 
 		this.addHeading('Style settings', 'style-settings', 'lucide-settings-2')
-			.setDesc('You can find more options in Style Settings > PDF++.')
+			.setDesc('You can find more options in Style Settings > PDF+++.')
 			.addButton((button) => {
 				button.setButtonText('Open style settings')
 					.onClick(() => {

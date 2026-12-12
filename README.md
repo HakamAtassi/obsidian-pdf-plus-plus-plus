@@ -1,12 +1,38 @@
-<h1 align="center">Obsidian PDF++</h1>
-<p align="center">
-<img src="https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%238a5cf5&label=downloads&query=%24%5B%22pdf-plus%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json" alt="Obsidian Downloads">
-</p>
+<h1 align="center">PDF+++</h1>
 
-> [!note] 
-> I’m currently working on PDF++ v1.0.0. Because this release involves extensive refactoring, you probably won’t see any major updates for a few months—aside from minor bug fixes—until I can ship the 1.0.0 beta. But don’t worry: there’s a lot going on under the hood!
-> 
-> ⭐ Star this repo to show your support!
+PDF+++ is a fork of [PDF++](https://github.com/RyotaUshio/obsidian-pdf-plus) by [Ryota Ushio](https://github.com/RyotaUshio), an [Obsidian](https://obsidian.md) plugin for annotating PDF files with plain markdown links. Almost all of the code is his; this fork adds a few fixes and simplifications on top of PDF++ 0.40.31.
+
+## What is different from PDF++
+
+- **Triple-click highlights show up.** Selecting a line by triple-clicking used to produce a link to an invisible one-character range, so the highlight never appeared. New links are correct, and links already created this way are repaired when they are displayed.
+- **Highlighted text can be selected again.** Highlights no longer block the text underneath them. Hovering, right-clicking and double-clicking a highlight still work.
+- **Highlights look like a highlighter pen.** A highlight is drawn as one solid block that covers the whole line, including descenders, and is blended into the page so the text under it stays black.
+- **Easier to see where a link took you.** Opening a link to a highlight makes it pulse once in the PDF, and double-clicking a highlight makes its callout pulse in the note. The PDF does not scroll if the target is already on screen.
+- **Simpler highlight menus.** When only one copy format or one display text format is defined in the settings, the corresponding dropdown and submenu are hidden.
+- **One annotation note per PDF.** Each PDF has one note that collects its highlights, created in a folder of your choice and named after the PDF. With auto-paste on, new highlights are appended to the end of that note. Right-click a PDF file and choose "Open annotation note", or run the "Open annotation note for this PDF" command, to open it.
+- **PDF on the left, note on the right.** When you switch to a PDF that has an annotation note, the note is shown in the tab group next to it. Opening a PDF never replaces the PDF or note in the current tab. Both can be turned off in the settings.
+- **No popover when hovering over a PDF link in a note** (can be turned back on in the settings).
+
+## Installation
+
+PDF+++ is not in Obsidian's community plugin browser yet. Do not enable it together with the original PDF++: disable PDF++ first.
+
+**With [BRAT](https://github.com/TfTHacker/obsidian42-brat):** install and enable BRAT, run "BRAT: Add a beta plugin for testing", and enter `HakamAtassi/obsidian-pdf-plus-plus-plus`.
+
+**Manually:** download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/HakamAtassi/obsidian-pdf-plus-plus-plus/releases) into `<your vault>/.obsidian/plugins/pdf-plus-plus-plus/`, then enable PDF+++ in Settings > Community plugins.
+
+**Coming from PDF++:** to keep your settings, copy `data.json` from `.obsidian/plugins/pdf-plus/` into `.obsidian/plugins/pdf-plus-plus-plus/` before enabling PDF+++. Existing links, highlights and CSS snippets keep working. Hotkeys have to be assigned again.
+
+## Building from source
+
+```
+pnpm install
+pnpm build
+```
+
+---
+
+The rest of this document is the README of the original PDF++, which describes the features this fork inherits. Links to the documentation, discussions and issues below point to the original project. Please report problems with PDF+++ [here](https://github.com/HakamAtassi/obsidian-pdf-plus-plus-plus/issues), not to the original author.
 
 This is an [Obsidian.md](https://obsidian.md) plugin for a better PDF experience. Specifically:
 
@@ -396,17 +422,6 @@ Therefore, this feature should be considered to be a temporary workaround until 
 For now, it does not save annotations in PDF itself. However, it says it will be able to do so once Obsidian's PDF.js version is updated to 4.x.
 For those who prefer in-file annotations to backlink highlighting, this might be a better solution.
 Fortunately, it seems to be compatible with PDF++, meaning you can use features from both of two plugins at the same time although some of PDF++ features (e.g. hover over a highlight to preview backlinks, double-click on a highlight to open backlinks, etc.) are not available for annotations made by the Pdf Annotator plugin.
-
-## Installation
-
-You can install this plugin from within Obsidian's community plugin browser.
-
-Alternatively, you can try the cutting-edge, latest beta release using [BRAT](https://github.com/TfTHacker/obsidian42-brat).
-
-1. Install the latest version of BRAT and enable it.
-2. _(Optional but highly recommended)_ In the BRAT settings, turn on `Auto-update plugins at startup` at the top of the page.
-3. Open the following URL in the browser: `obsidian://brat?plugin=RyotaUshio/obsidian-pdf-plus`.
-4. Click the "Add Plugin" button.
 
 ## Credits
 

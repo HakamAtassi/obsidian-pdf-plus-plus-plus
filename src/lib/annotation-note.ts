@@ -68,6 +68,9 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
 
         const folder = normalizePath(this.settings.annotationNoteFolder.trim());
         const folderPrefix = folder === '/' ? '' : folder + '/';
+        // Without a dedicated folder, any note in the vault that quotes the PDF would qualify. Don't guess then.
+        if (!folderPrefix) return null;
+
         let best: TFile | null = null;
         let bestCount = 0;
         for (const sourcePath of sourcePaths) {
@@ -101,8 +104,20 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
     /** The notes created in this session, by PDF file. */
     private createdNotes = new WeakMap<TFile, TFile>();
 
+    /** The notes that are being created right now, by the path of the PDF file. */
+    private pendingCreations = new Map<string, Promise<TFile>>();
+
     async findOrCreate(pdf: TFile): Promise<TFile> {
-        return this.find(pdf) ?? await this.create(pdf);
+        const found = this.find(pdf);
+        if (found) return found;
+
+        // Two requests in quick succession (e.g. two highlights) must not create two notes
+        let pending = this.pendingCreations.get(pdf.path);
+        if (!pending) {
+            pending = this.create(pdf).finally(() => this.pendingCreations.delete(pdf.path));
+            this.pendingCreations.set(pdf.path, pending);
+        }
+        return pending;
     }
 
     async create(pdf: TFile): Promise<TFile> {
@@ -115,7 +130,12 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
 
         const folderPath = path.contains('/') ? path.slice(0, path.lastIndexOf('/')) : '';
         if (folderPath && !this.app.vault.getAbstractFileByPath(folderPath)) {
-            await this.app.vault.createFolder(folderPath);
+            try {
+                await this.app.vault.createFolder(folderPath);
+            } catch (err) {
+                // On a case-insensitive file system, the folder can exist under a name that differs in case only
+                if (!await this.app.vault.adapter.exists(folderPath)) throw err;
+            }
         }
 
         // Link the note to the PDF file via a property so that it can be found even after being renamed or moved.
@@ -135,7 +155,7 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
     /** Open the annotation note for the given PDF file, creating it first if necessary. */
     async open(pdf: TFile) {
         const existing = this.find(pdf);
-        const file = existing ?? await this.create(pdf);
+        const file = existing ?? await this.findOrCreate(pdf);
         if (!existing) {
             new Notice(`${this.plugin.manifest.name}: Created "${file.path}"`);
         }
@@ -143,12 +163,15 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
         // Make the following highlights go to this note
         this.plugin.lastPasteFile = file;
 
-        let leaf = this.lib.workspace.getExistingLeafForMarkdownFile(file);
-        const isExistingLeaf = !!leaf;
-        if (!leaf) {
-            const pdfLeaf = this.getPDFLeaf(pdf);
-            leaf = pdfLeaf ? await this.showBeside(pdfLeaf) : null;
-        }
+        // Use the tab group next to the PDF if the PDF is open, and a tab of the main area otherwise.
+        // A copy of the note in a sidebar is ignored, so that this never reveals or fills a sidebar.
+        const mainAreaLeaf = () => this.app.workspace.getLeavesOfType('markdown').find((other) => {
+            return this.lib.workspace.isInMainArea(other) && this.lib.workspace.getFilePathInLeaf(other, 'markdown') === file.path;
+        }) ?? null;
+        const isExistingLeaf = !!mainAreaLeaf();
+
+        const pdfLeaf = this.getPDFLeaf(pdf);
+        let leaf = (pdfLeaf ? await this.showBeside(pdfLeaf) : null) ?? mainAreaLeaf();
         if (!leaf) {
             leaf = this.app.workspace.getLeaf('tab');
             await leaf.openFile(file);
@@ -197,39 +220,52 @@ export class AnnotationNoteLib extends PDFPlusLibSubmodule {
     }
 
     private async doShowBeside(pdfLeaf: WorkspaceLeaf): Promise<WorkspaceLeaf | null> {
-        const { workspace } = this.app;
-        const pdfTabs = pdfLeaf.parent;
-        if (!this.lib.isPDFView(pdfLeaf.view) || !pdfLeaf.view.file || !(pdfTabs instanceof WorkspaceTabs)) return null;
-        if (!this.lib.workspace.isInMainArea(pdfLeaf)) return null;
+        if (!this.lib.isPDFView(pdfLeaf.view) || !pdfLeaf.view.file) return null;
 
         const note = this.find(pdfLeaf.view.file);
         if (!note) return null;
+        const leaf = this.getLeafBeside(pdfLeaf, note);
+        if (!leaf) return null;
 
-        // Make the following highlights go to this note
-        this.plugin.lastPasteFile = note;
-
-        // Already open somewhere in the main area of this window: just bring its tab to the front
-        let leaf = this.lib.workspace.getMainAreaLeaves(pdfLeaf)
-            .find((other) => other !== pdfLeaf && this.lib.workspace.getFilePathInLeaf(other, 'markdown') === note.path) ?? null;
-
-        if (!leaf) {
-            // PDFs on the left, notes on the right: use the tab group right of the PDF's one.
-            // If the PDF is in the rightmost tab group, fall back to the one on its left.
-            // A new tab group is created only if the PDF's one is the only one.
-            const groups = this.lib.workspace.getMainAreaTabGroups(pdfLeaf);
-            const index = groups.indexOf(pdfTabs);
-            const noteTabs = groups[index + 1] ?? groups[index - 1];
-
-            // An empty tab ("New tab") is the only kind of tab that gets reused
-            leaf = (noteTabs?.children as WorkspaceLeaf[] | undefined)?.find((other) => other.getViewState().type === 'empty')
-                ?? (noteTabs ? workspace.createLeafInParent(noteTabs, noteTabs.children.length) : workspace.createLeafBySplit(pdfLeaf, 'vertical'));
+        if (this.lib.workspace.getFilePathInLeaf(leaf, 'markdown') !== note.path) {
             await leaf.openFile(note, { active: false });
         }
-
-        if (leaf.parent instanceof WorkspaceTabs && leaf.parent !== pdfTabs) {
+        // A tab that has not been loaded since Obsidian started is loaded here and awaited. Selecting the tab
+        // would also load it, but without anyone waiting for it, and a highlight pasted into the note
+        // in the meantime would be overwritten when the load finishes.
+        await this.lib.workspace.ensureViewLoaded(leaf);
+        if (leaf.parent instanceof WorkspaceTabs && leaf.parent !== pdfLeaf.parent) {
             leaf.parent.selectTab(leaf);
         }
         return leaf;
+    }
+
+    /**
+     * The one place that decides where a note opened from a PDF goes: PDFs on the left, notes on the right.
+     * Returns the tab to show the given note in (an empty one unless the note is already open), or null if
+     * the PDF is not in a regular tab of the main area. Sidebars are never used, and existing tabs are never
+     * replaced.
+     * 
+     * 1. The tab that already shows the note, anywhere in the main area of the PDF's window.
+     * 2. Otherwise a tab in the tab group right of the PDF's one, or left of it if the PDF is in the
+     *    rightmost one: an empty tab ("New tab") if there is one, a new tab if not.
+     * 3. Only if the PDF's tab group is the only one, a tab in a new tab group on its right.
+     */
+    getLeafBeside(pdfLeaf: WorkspaceLeaf, note: TFile): WorkspaceLeaf | null {
+        const { workspace } = this.app;
+        const pdfTabs = pdfLeaf.parent;
+        if (!(pdfTabs instanceof WorkspaceTabs) || !this.lib.workspace.isInMainArea(pdfLeaf)) return null;
+
+        const existing = this.lib.workspace.getMainAreaLeaves(pdfLeaf)
+            .find((other) => other !== pdfLeaf && this.lib.workspace.getFilePathInLeaf(other, 'markdown') === note.path);
+        if (existing) return existing;
+
+        // The new tab is created in the background: the PDF stays the active tab
+        const noteTabs = this.lib.workspace.getNeighborTabGroup(pdfTabs, pdfLeaf);
+        if (!noteTabs) return this.lib.workspace.createLeafInBackground(() => workspace.createLeafBySplit(pdfLeaf, 'vertical'));
+
+        return (noteTabs.children as WorkspaceLeaf[]).find((other) => other.getViewState().type === 'empty')
+            ?? this.lib.workspace.createLeafInBackground(() => workspace.createLeafInParent(noteTabs, noteTabs.children.length));
     }
 
     /** The leaf in the main area that the given PDF file is opened in, preferring the active one. */

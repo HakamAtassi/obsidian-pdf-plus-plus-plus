@@ -731,12 +731,22 @@ export class copyLinkLib extends PDFPlusLibSubmodule {
      */
     async prepareMarkdownLeafForPaste(file: TFile) {
         let leaf = this.lib.workspace.getExistingLeafForMarkdownFile(file);
+        // PDF+++: with notes shown next to the PDF, a copy of the note that is open in a sidebar only does not count
+        if (leaf && this.settings.autoOpenAnnotationNoteBeside && !this.lib.workspace.isInMainArea(leaf)) leaf = null;
         const isExistingLeaf = !!leaf;
 
         if (!leaf && this.settings.openAutoFocusTargetIfNotOpened) {
             const paneType = this.settings.howToOpenAutoFocusTargetIfNotOpened;
 
-            if (paneType === 'hover-editor') {
+            // PDF+++: a note opened from a PDF goes to the tab group next to the PDF, like its annotation note
+            const pdfFile = this.settings.autoOpenAnnotationNoteBeside ? this.lib.getPDFViewerChild(true)?.file : null;
+            const pdfLeaf = pdfFile ? this.lib.annotationNote.getPDFLeaf(pdfFile) : null;
+            const besideLeaf = pdfLeaf ? this.lib.annotationNote.getLeafBeside(pdfLeaf, file) : null;
+
+            if (besideLeaf) {
+                leaf = besideLeaf;
+                await leaf.openFile(file, { active: false });
+            } else if (paneType === 'hover-editor') {
                 const hoverLeaf = await this.lib.workspace.hoverEditor.createNewHoverEditorLeaf({ hoverPopover: null }, null, file.path, '');
                 if (hoverLeaf) leaf = hoverLeaf;
             } else {

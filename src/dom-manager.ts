@@ -36,6 +36,8 @@ export class DomManager extends PDFPlusComponent {
 		this.updateClass('pdf-plus-click-embed-to-open-link', this.settings.dblclickEmbedToOpenLink);
 		this.updateClass('pdf-plus-backlink-selection-highlight', this.settings.selectionBacklinkVisualizeStyle === 'highlight');
 		this.updateClass('pdf-plus-backlink-selection-underline', this.settings.selectionBacklinkVisualizeStyle === 'underline');
+		// With a temporary highlight, the pulse replaces Obsidian's own one. A persistent one (duration 0) is kept.
+		this.updateClass('pdf-plus-pulse-only', this.settings.highlightDuration > 0);
 
 		this.app.workspace.trigger('css-change');
 	}

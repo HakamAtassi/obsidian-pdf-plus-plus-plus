@@ -551,6 +551,7 @@ const patchPDFViewerChild = (plugin: PDFPlus, child: PDFViewerChild) => {
          */
         applySubpath(old) {
             return function (this: PDFViewerChild, subpath?: string) {
+                lib.highlight.viewer.resetFlash(this);
                 const _parseInt = (num: string) => {
                     if (!num) return null;
                     const parsed = parseInt(num);

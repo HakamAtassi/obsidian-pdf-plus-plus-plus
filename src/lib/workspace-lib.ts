@@ -146,6 +146,14 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
 
         if (paneType) {
             markdownLeaf = this.app.workspace.getLeaf(paneType);
+        } else if (this.settings.autoOpenAnnotationNoteBeside) {
+            // PDF+++: a note opened from a PDF goes to the tab group next to the PDF, like its annotation note
+            const { path: linkpath } = parseLinktext(linktext);
+            const markdownFile = this.app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath);
+            const pdfFile = this.app.vault.getAbstractFileByPath(sourcePath);
+            const pdfLeaf = pdfFile instanceof TFile ? this.lib.annotationNote.getPDFLeaf(pdfFile) : null;
+            markdownLeaf = (markdownFile && pdfLeaf ? this.lib.annotationNote.getLeafBeside(pdfLeaf, markdownFile) : null)
+                ?? this.getMarkdownLeafForLinkFromPDF(linktext, sourcePath);
         } else {
             // first handle the sidebar case
             if (isSidebarType(this.settings.paneTypeForFirstMDLeaf) && this.settings.alwaysUseSidebar) {
@@ -295,6 +303,9 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
                 for (const split of this.settings.ignoreExistingMarkdownTabIn) {
                     if (root === this.app.workspace[split]) return;
                 }
+                // PDF+++: a note that happens to be open in a sidebar must not make every following note open
+                // in that sidebar as well. Sidebars are used only if the user has chosen one in the settings.
+                if (!isSidebarType(this.settings.paneTypeForFirstMDLeaf) && !this.isInMainArea(leaf)) return;
 
                 if (leaf.parentSplit instanceof WorkspaceTabs) {
                     const sharesSameTabParentWithThePDF = leaf.parentSplit.children.some((item) => {
@@ -498,6 +509,20 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
      * the view is not deferred and is indeed an instance of a view class corresponding to the file type,
      * do `await leaf.loadIfDeferred()` followed by `if (lib.isPDFView(leaf.view))`.
      */
+    /**
+     * `createLeafInParent` and `createLeafBySplit` make the new leaf the active one. Use this to create a leaf
+     * in the background: the leaf that was active before stays active (the keyboard focus does not move either way).
+     */
+    createLeafInBackground(create: () => WorkspaceLeaf): WorkspaceLeaf {
+        const { workspace } = this.app;
+        const activeLeaf = workspace.activeLeaf;
+        const leaf = create();
+        if (activeLeaf && workspace.activeLeaf !== activeLeaf) {
+            workspace.setActiveLeaf(activeLeaf, { focus: false });
+        }
+        return leaf;
+    }
+
     /** Whether the leaf is in the main area of a window, i.e. not in a sidebar. */
     isInMainArea(leaf: WorkspaceLeaf): boolean {
         const { leftSplit, rightSplit } = this.app.workspace;
@@ -514,14 +539,37 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
         return leaves;
     }
 
-    /** The tab groups in the main area of the window that contains the given leaf, ordered from left to right. */
+    /** The tab groups in the main area of the window that contains the given leaf. */
     getMainAreaTabGroups(leaf: WorkspaceLeaf): WorkspaceTabs[] {
         const groups = new Set<WorkspaceTabs>();
         for (const other of this.getMainAreaLeaves(leaf)) {
             if (other.parent instanceof WorkspaceTabs) groups.add(other.parent);
         }
-        const left = (tabs: WorkspaceTabs) => tabs.containerEl.getBoundingClientRect().left;
-        return [...groups].sort((a, b) => left(a) - left(b));
+        return [...groups];
+    }
+
+    /**
+     * The tab group next to the given one: the nearest one on its right, or else the nearest one on its left,
+     * or else (the others are all above or below it) any other one. Among the ones equally near, the one
+     * that shares most of its height with the given one wins, so that this also works for a grid of tab groups.
+     */
+    getNeighborTabGroup(tabs: WorkspaceTabs, leaf: WorkspaceLeaf): WorkspaceTabs | null {
+        const rect = tabs.containerEl.getBoundingClientRect();
+        const others = this.getMainAreaTabGroups(leaf)
+            .filter((other) => other !== tabs)
+            .map((other) => {
+                const otherRect = other.containerEl.getBoundingClientRect();
+                const overlap = Math.min(rect.bottom, otherRect.bottom) - Math.max(rect.top, otherRect.top);
+                return { tabs: other, rect: otherRect, overlap };
+            });
+        const pick = (candidates: typeof others, distance: (item: typeof others[number]) => number) => {
+            return candidates.sort((a, b) => (distance(a) - distance(b)) || (b.overlap - a.overlap))[0]?.tabs ?? null;
+        };
+
+        return pick(others.filter((other) => other.rect.left >= rect.right - 1), (other) => other.rect.left - rect.right)
+            ?? pick(others.filter((other) => other.rect.right <= rect.left + 1), (other) => rect.left - other.rect.right)
+            ?? others[0]?.tabs
+            ?? null;
     }
 
     /**
@@ -555,13 +603,14 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
         const existing = pdfLeaves.find((other) => this.getFilePathInLeaf(other, 'pdf') === file.path);
         if (existing) return existing;
 
+        // The new tab is created in the background: whether it becomes active is up to `openFile`
         if (leaf.getViewState().type === 'pdf') {
-            return this.app.workspace.createLeafInParent(tabs, tabs.children.indexOf(leaf) + 1);
+            return this.createLeafInBackground(() => this.app.workspace.createLeafInParent(tabs, tabs.children.indexOf(leaf) + 1));
         }
 
         const pdfTabs = pdfLeaves.map((other) => other.parent).find((parent) => parent instanceof WorkspaceTabs && parent !== tabs);
         if (pdfTabs instanceof WorkspaceTabs) {
-            return this.app.workspace.createLeafInParent(pdfTabs, pdfTabs.children.length);
+            return this.createLeafInBackground(() => this.app.workspace.createLeafInParent(pdfTabs, pdfTabs.children.length));
         }
 
         return leaf;
@@ -573,11 +622,9 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
         const viewType = this.app.viewRegistry.getTypeByExtension(file.extension);
         if (!viewType) return null;
 
-        let leaf: WorkspaceLeaf | null = null;
+        const leaves: WorkspaceLeaf[] = [];
 
         this.app.workspace.iterateAllLeaves((l) => {
-            if (leaf) return;
-
             // About the if check below:
             // Before Obsidian v1.7.2 introduced DeferredView, the condition was something like
             // `l.view instanceof (...)View && l.view.file === file`.
@@ -589,11 +636,13 @@ export class WorkspaceLib extends PDFPlusLibSubmodule {
             // to filtering out "linked file views" like backlink views, outgoing link views, and outline views.
 
             if (l.view.getViewType() === viewType && this.getFilePathFromView(l.view) === file.path) {
-                leaf = l;
+                leaves.push(l);
             }
         });
 
-        return leaf;
+        // PDF+++: a tab in the main area wins over one in a sidebar, so that a copy of the file left
+        // in a sidebar does not pull everything (pasting, revealing, ...) into that sidebar
+        return leaves.find((l) => this.isInMainArea(l)) ?? leaves[0] ?? null;
     }
 
     /**

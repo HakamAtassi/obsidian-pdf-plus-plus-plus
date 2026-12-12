@@ -362,6 +362,25 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
      * A double-click is forwarded right away. If it turns out to be the start of a triple-click, the third click
      * still selects the line as usual; the note has merely been shown next to the PDF in the meantime.
      */
+    /** The last known position of the pointer over this viewer (client coordinates) */
+    private pointer: { x: number, y: number } | null = null;
+
+    /**
+     * Obsidian's hover popover keeps itself open as long as `targetEl.contains(document.elementFromPoint(...))`,
+     * checked twice a second. A rectangle that is transparent to the pointer is never returned by
+     * `elementFromPoint`, so the popover of a highlight would close right away. Make `contains` also answer
+     * true for an element of the same page while the pointer is inside the rectangle.
+     */
+    keepHoverPopoverOpenOver(rectEl: HTMLElement) {
+        const contains = (rectEl.win as Window & typeof globalThis).Node.prototype.contains;
+        rectEl.contains = (other: Node | null) => {
+            if (contains.call(rectEl, other)) return true;
+            if (!this.pointer || !other || !rectEl.closest('.page')?.contains(other)) return false;
+            const { left, right, top, bottom } = rectEl.getBoundingClientRect();
+            return left <= this.pointer.x && this.pointer.x <= right && top <= this.pointer.y && this.pointer.y <= bottom;
+        };
+    }
+
     registerMouseEventForwarding() {
         const containerEl = this.child.containerEl;
         let hoveredEl: HTMLElement | null = null;
@@ -382,9 +401,10 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
             return null;
         };
 
-        const forward = (rectEl: HTMLElement, type: string, evt: MouseEvent, relatedTarget: EventTarget | null = null) => {
+        /** @returns false if the forwarded event was cancelled (`preventDefault`) by a handler */
+        const forward = (rectEl: HTMLElement, type: string, evt: MouseEvent, relatedTarget: EventTarget | null = null): boolean => {
             const win = rectEl.win as Window & typeof globalThis;
-            rectEl.dispatchEvent(new win.MouseEvent(type, {
+            return rectEl.dispatchEvent(new win.MouseEvent(type, {
                 bubbles: false,
                 cancelable: true,
                 view: win,
@@ -412,6 +432,7 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
         // Hit-testing reads the layout of every highlight on the page, so do it at most once per frame
         let pendingMove: MouseEvent | null = null;
         this.registerDomEvent(containerEl, 'mousemove', (evt) => {
+            this.pointer = { x: evt.clientX, y: evt.clientY };
             const scheduled = !!pendingMove;
             pendingMove = evt;
             if (scheduled) return;
@@ -423,13 +444,16 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
             });
         });
         this.registerDomEvent(containerEl, 'mouseleave', (evt) => {
+            this.pointer = null;
             pendingMove = null;
             setHovered(null, evt);
         });
         this.registerDomEvent(containerEl, 'contextmenu', (evt) => {
             if (!evt.isTrusted) return;
             const rectEl = findRectEl(evt);
-            if (rectEl) forward(rectEl, 'contextmenu', evt);
+            // The handler cancels the event after showing the menu of the highlight. Cancel the real event as well
+            // then, which is what tells the viewer not to show its own context menu on top of it.
+            if (rectEl && !forward(rectEl, 'contextmenu', evt)) evt.preventDefault();
         }, { capture: true });
 
         this.registerDomEvent(containerEl, 'dblclick', (evt) => {
@@ -537,6 +561,7 @@ export class PDFViewerBacklinkVisualizer extends PDFBacklinkVisualizer implement
             const rectEl = this.lib.highlight.viewer.placeRectInPage(rect, pageView);
             groupEl.appendChild(rectEl);
             rectEl.addClasses(['pdf-plus-backlink', 'pdf-plus-backlink-selection']);
+            this.keepHoverPopoverOpenOver(rectEl);
 
             // font-size is used to set the padding of this highlight in em unit
             const textDiv = textDivs[indices[0]];

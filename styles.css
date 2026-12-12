@@ -745,7 +745,7 @@ body.pdf-plus-vim-hint-inverted {
     background-color: #ff9d00;
 }
 
-.textLayer .mod-focused:not(.pdf-embed .mod-focused) {
+body.pdf-plus-pulse-only .textLayer .mod-focused:not(.pdf-embed .mod-focused) {
     background-color: transparent;
 }
 

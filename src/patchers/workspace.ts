@@ -18,6 +18,11 @@ export const patchWorkspace = (plugin: PDFPlus) => {
                 const target = plugin.settings.keepOpenPDFTabs && file.extension === 'pdf'
                     ? lib.workspace.getLeafToOpenPDFInsteadOf(this, file)
                     : this;
+                if (target !== this) {
+                    // Without `active`, Obsidian activates the tab only if it is the active one already.
+                    // The other tab must be activated exactly when the original one would have been.
+                    openState = { ...openState, active: openState?.active ?? (this === app.workspace.activeLeaf) };
+                }
                 return old.call(target, file, openState);
             };
         }

@@ -71,6 +71,13 @@ export class ViewerHighlightLib extends PDFPlusLibSubmodule {
 
     /** The flash that is currently running in each viewer. */
     private flashes = new WeakMap<PDFViewerChild, { el: HTMLElement, animation: Animation }>();
+    /** The target that has been flashed since the last navigation in each viewer. */
+    private flashedKeys = new WeakMap<PDFViewerChild, string>();
+
+    /** To be called when a link is opened in the viewer, so that its target is flashed (again). */
+    resetFlash(child: PDFViewerChild) {
+        this.flashedKeys.delete(child);
+    }
 
     /**
      * Make the text selection that has just been opened via a link pulse once (see utils/flash.ts).
@@ -84,6 +91,12 @@ export class ViewerHighlightLib extends PDFPlusLibSubmodule {
      * @param range [[beginIndex, beginOffset], [endIndex, endOffset]]
      */
     flashTextRange(child: PDFViewerChild, pageView: PDFPageView, textLayerInfo: { textDivs: HTMLElement[], textContentItems: TextContentItem[] }, range: [[number, number], [number, number]]) {
+        // Obsidian highlights the target again every time the page is re-rendered (e.g. after zooming).
+        // Flash once per navigation only.
+        const key = `${pageView.id}:${range.flat().join(',')}`;
+        if (this.flashedKeys.get(child) === key) return;
+        this.flashedKeys.set(child, key);
+
         const current = this.flashes.get(child);
         if (current) {
             current.animation.cancel();
